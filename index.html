@@ -94,6 +94,8 @@ header.top h1 small{display:block;font-size:12px;font-weight:500;color:var(--mut
 .series{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .s-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);background:linear-gradient(90deg,var(--accent-soft),transparent 70%)}
 .s-head h2{margin:0;font-size:18px;font-weight:900;flex:1;min-width:0;overflow-wrap:anywhere}
+.s-head h2[data-act]{cursor:pointer}
+.s-head .ren{border:0;background:none;color:var(--muted);font-size:14px;padding:2px 6px;margin-left:4px;vertical-align:2px}
 .s-head .meta{font-size:12px;color:var(--muted);text-align:right;line-height:1.35}
 .s-head .meta .num{display:block}
 .s-head .meta .c{color:var(--cny)} .s-head .meta .t{color:var(--twd)}
@@ -446,6 +448,21 @@ body{font-size:14px;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(
   </div>
 </div>
 
+<div class="scrim" id="renScrim" hidden>
+  <form class="sheet" id="renForm" autocomplete="off">
+    <h3>修改系列名稱</h3>
+    <div class="grid2">
+      <label class="f">作品<input id="rWork" list="dlWork" required></label>
+      <label class="f">系列名稱<input id="rSeries" list="dlSeries" required></label>
+    </div>
+    <p class="hint" id="renHint" style="margin:0"></p>
+    <div class="actions"><div class="r">
+      <button type="button" class="btn" id="renCancel">取消</button>
+      <button type="submit" class="btn pri" id="renGo">全部更新</button>
+    </div></div>
+  </form>
+</div>
+
 <div class="lightbox" id="lightbox" hidden><img id="lbImg" alt=""></div>
 <div class="toast" id="toast" hidden></div>
 
@@ -787,7 +804,7 @@ function render(){
       return head+`<section class="series ${closed.has(k)?'closed':''}" data-key="${esc(k)}" data-work="${esc(w)}" data-series="${esc(s)}">
         <div class="s-head">
           <button type="button" class="icon-btn collapse" data-act="toggle" aria-label="展開或收合">▾</button>
-          <h2>${esc(s)}</h2>
+          <h2 data-act="rename" title="點一下改系列名稱">${esc(s)}<button type="button" class="ren" data-act="rename" aria-label="修改系列名稱">✎</button></h2>
           <div class="meta"><span class="num">${sq} 件</span>${sc>0?`<span class="num c">${fmtC(sc)}</span>`:''}<span class="num t">${fmtT(st)}</span></div>
           <button type="button" class="icon-btn" data-act="addTo" aria-label="在這個系列新增">＋</button>
         </div>
@@ -893,12 +910,51 @@ $('#list').addEventListener('click', e=>{
     return;
   }
   if (act==='addTo' && sec) return openEdit(null, sec.dataset.series, sec.dataset.work);
+  if (act==='rename' && sec && sec.dataset.series!=null) return openRename(sec.dataset.work, sec.dataset.series);
   const row = e.target.closest('.row'); if(!row) return;
   const it = items.find(x=>x.id===row.dataset.id); if(!it) return;
   if (act==='zoom'){ $('#lbImg').src=imgSrc(it); $('#lbImg').alt=it.character+' '+it.type; $('#lightbox').hidden=false; return; }
   openEdit(it);
 });
 $('#lightbox').addEventListener('click',()=>$('#lightbox').hidden=true);
+
+// ---------- 整個系列改名（可同時改作品；改成已存在的名稱就會合併） ----------
+let renSrc = null;
+const renTargets = () => items.filter(it=>workOf(it)===renSrc.w && it.series===renSrc.s);
+function renUpdateHint(){
+  const w=$('#rWork').value.trim(), s=$('#rSeries').value.trim(), cnt=renTargets().length;
+  let h=`這個系列的 ${cnt} 筆周邊會一起改。`;
+  if (w && s && !(w===renSrc.w && s===renSrc.s) && items.some(it=>workOf(it)===w && it.series===s))
+    h+=`「${w}」已經有「${s}」系列，儲存後兩個會合併成一個。`;
+  $('#renHint').textContent=h;
+}
+function openRename(w, s){
+  renSrc={w,s}; $('#rWork').value=w; $('#rSeries').value=s; renUpdateHint();
+  $('#renGo').disabled=false; $('#renScrim').hidden=false; setTimeout(()=>$('#rSeries').select(),50);
+}
+$('#rWork').addEventListener('input', renUpdateHint);
+$('#rSeries').addEventListener('input', renUpdateHint);
+$('#renCancel').onclick=()=>$('#renScrim').hidden=true;
+$('#renScrim').addEventListener('click',e=>{ if(e.target.id==='renScrim') $('#renScrim').hidden=true; });
+$('#renForm').addEventListener('submit', async e=>{
+  e.preventDefault();
+  const w=$('#rWork').value.trim(), s=$('#rSeries').value.trim();
+  if (!w || !s) return;
+  if (w===renSrc.w && s===renSrc.s){ $('#renScrim').hidden=true; return; }
+  const ids = renTargets().map(it=>it.id);
+  if (!ids.length){ $('#renScrim').hidden=true; return; }
+  $('#renGo').disabled=true;
+  try {
+    for (let i=0;i<ids.length;i+=200){
+      const { error } = await sb.from('items').update({ work:w, series:s }).in('id', ids.slice(i,i+200));
+      if (error) throw error;
+    }
+    const set=new Set(ids); items.forEach(it=>{ if(set.has(it.id)){ it.work=w; it.series=s; } });
+    const oldK=renSrc.w+'\u0001'+renSrc.s, newK=w+'\u0001'+s;
+    if (closed.has(oldK)){ closed.delete(oldK); closed.add(newK); try{localStorage.setItem(LS_KEY+'-closed',JSON.stringify([...closed]));}catch(err){} }
+    lsSave(); $('#renScrim').hidden=true; render(); toast(`已更新 ${ids.length} 筆`);
+  } catch(err){ $('#renGo').disabled=false; toast('更新失敗：'+(err.message||err)); }
+});
 let lastSeries=[];
 $('#workBar').addEventListener('click',e=>{ const b=e.target.closest('.workchip'); if(!b) return; workFilter=b.dataset.work||null;
   try{ workFilter?localStorage.setItem(LS_KEY+'-work',workFilter):localStorage.removeItem(LS_KEY+'-work'); }catch(err){}
