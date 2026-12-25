@@ -65,3 +65,8 @@
 | `supabase/setup.sql` | 建立資料表、權限、圖片空間 |
 | `sw.js`、`manifest.webmanifest`、`icon-*.png` | 加到主畫面、離線開啟用 |
 | `.github/workflows/keepalive.yml` | 防止 Supabase 專案被暫停 |
+
+## 去背與購買證明
+
+- **去背**：圖片旁的「✂ 去背」使用 [@imgly/background-removal](https://github.com/imgly/background-removal-js)（AGPL-3.0，已打包成 `bg-removal.js`），在瀏覽器裡執行，圖片不會上傳到第三方。第一次使用會下載約 50MB 的模型，之後由瀏覽器快取。
+- **購買證明**：需要先在 Supabase SQL Editor 執行 `supabase/migrate-004-proof.sql`。

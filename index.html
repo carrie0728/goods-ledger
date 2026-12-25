@@ -154,6 +154,15 @@ label.f textarea{font-family:var(--f-num);font-size:14px;min-height:180px;resize
 .hint{font-size:12px;color:var(--muted);margin:0}
 .imgpick{display:flex;gap:12px;align-items:center}
 .imgpick .thumb{width:88px;height:88px}
+.thumb.alpha,.proofs .pf.alpha{background:repeating-conic-gradient(#eceaf3 0 25%,#fff 0 50%) 0 0/14px 14px}
+.proofbox{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.proof-head{font-size:13px;font-weight:700}.proof-head small{font-weight:400;color:var(--muted);margin-left:8px}
+.proofs{display:flex;gap:8px;flex-wrap:wrap}.proofs:empty{display:none}
+.proofs .pf{position:relative;width:64px;height:64px;border-radius:8px;overflow:hidden;background:var(--sunk);border:1px solid var(--line)}
+.proofs .pf img{width:100%;height:100%;object-fit:cover;cursor:zoom-in}
+.proofs .pf button{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:22px;padding:0}
+.bbg{margin-left:8px;border:1px solid var(--line);background:var(--surface);border-radius:999px;font-size:11px;padding:1px 8px;font-weight:500;vertical-align:1px}
+.pfmark{font-size:12px;margin-left:4px;opacity:.75}
 .actions{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
 .actions .r{display:flex;gap:8px;margin-left:auto}
 .confirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--sunk);padding:10px;border-radius:8px;font-size:14px}
@@ -320,7 +329,14 @@ body{font-size:14px;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(
         <label class="btn" for="fImg" style="cursor:pointer">選擇圖片</label>
         <input id="fImg" type="file" accept="image/*" hidden>
         <button type="button" class="btn" id="fImgClear" hidden>移除圖片</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn" id="fBgBtn" hidden>✂ 去背</button><button type="button" class="btn" id="fBgUndo" hidden>還原</button></div>
       </div>
+    </div>
+    <div class="proofbox">
+      <div class="proof-head">購買證明<small>訂單截圖、付款紀錄等，可放多張</small></div>
+      <div class="proofs" id="fProofs"></div>
+      <label class="btn" for="fProofIn" style="cursor:pointer;align-self:flex-start">＋ 新增證明圖片</label>
+      <input id="fProofIn" type="file" accept="image/*" multiple hidden>
     </div>
     <div id="delConfirm" class="confirm" hidden>確定刪除這筆周邊？<button type="button" class="btn danger" id="delYes">刪除</button><button type="button" class="btn" id="delNo">取消</button></div>
     <div class="actions">
@@ -385,6 +401,12 @@ body{font-size:14px;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(
         <option>待分帳</option><option>未付款</option><option>待出荷</option><option selected>已到貨</option><option>待售</option><option>待包貨</option></select></label>
     </div>
     <label class="f">內容<textarea id="bulkText" placeholder="241.7r NT1211&#10;家庭教師&#10;揮旗&#10;整盒 徽章 1 25.9r&#10;整盒 吊飾 1 35.9r&#10;椅子&#10;雲雀 大立牌 150r"></textarea></label>
+    <div class="proofbox">
+      <div class="proof-head">購買證明<small>整單共用，會存到這單的每一件</small></div>
+      <div class="proofs" id="bProofs"></div>
+      <label class="btn" for="bProofIn" style="cursor:pointer;align-self:flex-start">＋ 新增證明圖片</label>
+      <input id="bProofIn" type="file" accept="image/*" multiple hidden>
+    </div>
     <div class="preview" id="bulkPreview">還沒有可匯入的資料</div>
     <div id="bulkTableBox" hidden><p class="hint" style="margin:0 0 6px">點左邊方框可以幫每一件加圖片，備註也可以直接改。</p><div class="blist" id="bulkTable"></div></div>
     <div class="actions"><div class="r">
@@ -476,7 +498,9 @@ const $ = s => document.querySelector(s);
 const LS_KEY = 'goods-ledger-v1';
 const CFG = window.GOODS_CONFIG || {};
 const BUCKET = 'goods';
-const COLS = 'id,legacy_id,work,channel,series,chara,type,qty,cny,twd,status,note,image_path,created';
+const COLS_BASE = 'id,legacy_id,work,channel,series,chara,type,qty,cny,twd,status,note,image_path,created';
+let hasProof = true; // 資料庫有沒有「購買證明」欄位（還沒執行 migrate-004 時自動退回舊欄位）
+const cols = () => hasProof ? COLS_BASE+',proofs' : COLS_BASE;
 const DEFAULT_WORK = '網球王子';
 const CHANNEL_PRESETS = ['鹹魚','FB','小紅書','淘寶','拼多多'];
 
@@ -497,15 +521,15 @@ try { JSON.parse(localStorage.getItem(LS_KEY+'-closed')||'[]').forEach(s=>closed
 function lsLoad(){ try { const v = localStorage.getItem(LS_KEY+'-'+(user?.id||'')); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
 function lsSave(){ try { localStorage.setItem(LS_KEY+'-'+(user?.id||''), JSON.stringify(items)); } catch(e){} }
 const fromRow = r => ({ id:r.id, legacy_id:r.legacy_id, work:r.work||DEFAULT_WORK, channel:r.channel||'', series:r.series, character:r.chara, type:r.type, qty:Number(r.qty)||1,
-  cny:Number(r.cny)||0, twd:Number(r.twd)||0, status:r.status, note:r.note||'', image_path:r.image_path||null, created:Number(r.created)||0 });
+  cny:Number(r.cny)||0, twd:Number(r.twd)||0, status:r.status, note:r.note||'', image_path:r.image_path||null, proofs:Array.isArray(r.proofs)?r.proofs:[], created:Number(r.created)||0 });
 const toRow = it => ({ work:it.work||DEFAULT_WORK, channel:it.channel||null, series:it.series, chara:it.character, type:it.type, qty:it.qty, cny:it.cny||0, twd:it.twd||0,
-  status:it.status||'已到貨', note:it.note||null, image_path:it.image_path||null, created:it.created||Date.now() });
+  status:it.status||'已到貨', note:it.note||null, image_path:it.image_path||null, created:it.created||Date.now(), ...(hasProof?{proofs:it.proofs||[]}:{}) });
 function upsertLocal(it){ const i=items.findIndex(x=>x.id===it.id); if(i>=0) items[i]=it; else items.push(it); }
 
 async function saveItem(it){
   const row = toRow(it);
   const q = it.id ? sb.from('items').update(row).eq('id', it.id) : sb.from('items').insert({...row, user_id:user.id});
-  const { data, error } = await q.select(COLS).single();
+  const { data, error } = await q.select(cols()).single();
   if (error) throw error;
   upsertLocal(fromRow(data)); lsSave(); await refreshImgUrls(); render();
 }
@@ -514,16 +538,22 @@ async function removeItem(it){
   if (error) throw error;
   if (it.image_path && !items.some(x=>x.id!==it.id && x.image_path===it.image_path)) sb.storage.from(BUCKET).remove([it.image_path]).catch(()=>{});
   items = items.filter(x=>x.id!==it.id); lsSave(); render();
+  removeOrphanProofs(it.proofs||[]);
+}
+function removeOrphanProofs(paths){
+  const dead = paths.filter(p=>p && !items.some(x=>(x.proofs||[]).includes(p)));
+  if (dead.length) sb.storage.from(BUCKET).remove(dead).catch(()=>{});
 }
 async function uploadImage(blob, name){
-  const path = `${user.id}/${name || (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+Math.random().toString(36).slice(2))}.jpg`;
-  const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType:'image/jpeg', upsert:true });
+  const png = blob && blob.type==='image/png';
+  const path = `${user.id}/${name || (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+Math.random().toString(36).slice(2))}.${png?'png':'jpg'}`;
+  const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: png?'image/png':'image/jpeg', upsert:true });
   if (error) throw error;
   imgUrls.delete(path);
   return path;
 }
 async function refreshImgUrls(){
-  const need = [...new Set(items.map(i=>i.image_path).filter(p=>p && !imgUrls.has(p)))];
+  const need = [...new Set(items.flatMap(i=>[i.image_path, ...(i.proofs||[])]).filter(p=>p && !imgUrls.has(p)))];
   for (let i=0;i<need.length;i+=100){
     const { data } = await sb.storage.from(BUCKET).createSignedUrls(need.slice(i,i+100), 60*60*24*7);
     (data||[]).forEach(d=>{ if (d.signedUrl) imgUrls.set(d.path, d.signedUrl); });
@@ -532,7 +562,8 @@ async function refreshImgUrls(){
 async function loadAll(){
   const all=[];
   for (let from=0;;from+=1000){
-    const { data, error } = await sb.from('items').select(COLS).order('created').range(from, from+999);
+    const { data, error } = await sb.from('items').select(cols()).order('created').range(from, from+999);
+    if (error && hasProof && /proofs/.test(error.message||'')){ hasProof=false; toast('要用「購買證明」，請先在 Supabase 執行 migrate-004-proof.sql'); return loadAll(); }
     if (error) throw error;
     all.push(...data); if (data.length<1000) break;
   }
@@ -890,7 +921,7 @@ function rowHtml(it, showWhere=false){
   const note = meta ? `<span class="note">${esc(meta)}</span>` : '';
   return `<button type="button" class="row" data-id="${esc(it.id)}">
     <span class="thumb" ${src?'data-act="zoom"':''}>${src?`<img src="${esc(src)}" alt="${esc(it.character+' '+it.type)}" loading="lazy">`:'無圖'}</span>
-    <span class="who"><b>${esc(it.character)}${pend}</b><span class="tag"><i class="sh ${shapeFor(it.type)}"></i>${esc(it.type)} <span class="qty">×${q}</span></span>${note}</span>
+    <span class="who"><b>${esc(it.character)}${pend}${(it.proofs||[]).length?'<span class="pfmark" title="有購買證明">🧾</span>':''}</b><span class="tag"><i class="sh ${shapeFor(it.type)}"></i>${esc(it.type)} <span class="qty">×${q}</span></span>${note}</span>
     <span class="price">${n(it.cny)>0?`<span class="c">${fmtC(q*n(it.cny))}</span>`:''}<span class="t">${fmtT(q*n(it.twd))}</span>${unit}</span>
   </button>`;
 }
@@ -984,14 +1015,16 @@ function openEdit(it=null, series='', work=''){
   $('#fChar').value = it?.character||''; $('#fType').value = it?.type||'';
   $('#fNote').value = it?.note || ''; $('#fChannel').value = it ? (it.channel||'') : ''; const fst = it ? stOf(it) : '已到貨'; document.querySelectorAll('input[name=fst]').forEach(r=>r.checked = r.value===fst);
   $('#fQty').value = it?.qty ?? 1; $('#fCny').value = it && n(it.cny) ? it.cny : ''; $('#fTwd').value = it ? Math.round(n(it.twd)*100)/100 : '';
-  setThumb(it ? imgSrc(it) : '');
+  bgUndo=null; setThumb(it ? imgSrc(it) : '');
+  proofList = (it?.proofs||[]).map(path=>({path})); renderProofs('#fProofs', proofList);
   $('#delBtn').hidden = !it; $('#delConfirm').hidden = true; $('#editFmt').hidden = !!it;
   updSplitUi();
   updSum(); $('#editScrim').hidden=false;
   setTimeout(()=>($('#fSeries').value? (it? $('#fQty') : $('#fChar')) : $('#fSeries')).focus(),50);
 }
 function closeEdit(){ $('#editScrim').hidden=true; $('#fImg').value=''; }
-function setThumb(src){ $('#fThumb').innerHTML = src?`<img src="${esc(src)}" alt="">`:'無圖片'; $('#fImgClear').hidden=!src; }
+function setThumb(src, alpha=false){ $('#fThumb').innerHTML = src?`<img src="${esc(src)}" alt="">`:'無圖片'; $('#fImgClear').hidden=!src;
+  $('#fThumb').classList.toggle('alpha', !!(src && alpha)); $('#fBgBtn').hidden = !src || !!bgUndo; $('#fBgUndo').hidden = !bgUndo; }
 function mergeCalc(){
   const m=mergeTarget, q=Math.max(1,parseInt($('#fQty').value)||1), nt=n($('#fTwd').value), nc=n($('#fCny').value);
   const oq=n(m.qty), tq=oq+q;
@@ -1007,7 +1040,7 @@ $('#editScrim').addEventListener('click',e=>{ if(e.target.id==='editScrim') clos
 $('#delBtn').onclick=()=>{ $('#delConfirm').hidden=false; };
 $('#delNo').onclick=()=>{ $('#delConfirm').hidden=true; };
 $('#delYes').onclick=async()=>{ const it=editing; closeEdit(); try{ await removeItem(it); toast('已刪除'); }catch(e){ toast('刪除失敗，請再試一次'); } };
-$('#fImgClear').onclick=()=>{ pendingImg='clear'; setThumb(''); };
+$('#fImgClear').onclick=()=>{ pendingImg='clear'; bgUndo=null; setThumb(''); };
 
 function shrink(file, max, q){
   return new Promise((res,rej)=>{
@@ -1021,8 +1054,82 @@ function shrink(file, max, q){
 }
 $('#fImg').addEventListener('change', async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{ const r=await shrink(f,1400,.85); pendingImg={blob:r.blob, preview:URL.createObjectURL(r.blob)}; setThumb(pendingImg.preview); }catch(err){ toast('這張圖片讀不出來，換一張試試'); }
+  try{ const r=await shrink(f,1400,.85); pendingImg={blob:r.blob, preview:URL.createObjectURL(r.blob)}; bgUndo=null; setThumb(pendingImg.preview); }catch(err){ toast('這張圖片讀不出來，換一張試試'); }
 });
+
+// ---------- 去背：在手機上用 AI 模型處理，圖片不會傳到別的地方（第一次要下載約 50MB 的模型，之後瀏覽器會快取） ----------
+let bgLib=null, bgUndo=null;
+const BG_DATA = window.BG_PUBLIC_PATH || 'https://staticimgly.com/@imgly/background-removal-data/1.4.5/dist/';
+async function removeBg(blob, onMsg){
+  onMsg && onMsg('準備中…');
+  if (!bgLib) bgLib = import('./bg-removal.js').catch(e=>{ bgLib=null; throw e; });
+  const { removeBackground } = await bgLib;
+  let dl=false;
+  const out = await removeBackground(blob, { publicPath: BG_DATA, model:'small', output:{ format:'image/png' },
+    progress:(key,cur,tot)=>{ if (String(key).startsWith('fetch') && tot){ if (cur<tot){ dl=true; onMsg && onMsg(`下載模型 ${Math.round(cur/tot*100)}%`); } else onMsg && onMsg('去背中…'); } } });
+  onMsg && onMsg('去背中…');
+  return await trimAlpha(out);
+}
+// 裁掉四周透明的部分，讓周邊在格子裡顯示得大一點
+function trimAlpha(blob){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(blob), im=new Image();
+    im.onload=()=>{ URL.revokeObjectURL(url);
+      const w=im.width, h=im.height, c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d'); x.drawImage(im,0,0);
+      const d=x.getImageData(0,0,w,h).data; let x0=w,y0=h,x1=-1,y1=-1;
+      for (let y=0;y<h;y++) for (let i=0;i<w;i++) if (d[(y*w+i)*4+3]>16){ if(i<x0)x0=i; if(i>x1)x1=i; if(y<y0)y0=y; if(y>y1)y1=y; }
+      if (x1<0){ rej(new Error('empty')); return; }
+      const pad=Math.round(Math.max(x1-x0,y1-y0)*0.03); x0=Math.max(0,x0-pad); y0=Math.max(0,y0-pad); x1=Math.min(w-1,x1+pad); y1=Math.min(h-1,y1+pad);
+      const cw=x1-x0+1, ch=y1-y0+1, s=Math.min(1,1200/Math.max(cw,ch)), o=document.createElement('canvas');
+      o.width=Math.round(cw*s); o.height=Math.round(ch*s); o.getContext('2d').drawImage(c,x0,y0,cw,ch,0,0,o.width,o.height);
+      o.toBlob(b=>b?res(b):rej(new Error('png')),'image/png'); };
+    im.onerror=()=>{ URL.revokeObjectURL(url); rej(new Error('img')); };
+    im.src=url;
+  });
+}
+async function currentImgBlob(){
+  if (pendingImg?.blob) return pendingImg.blob;
+  const src = editing ? imgSrc(editing) : (mergeTarget ? imgSrc(mergeTarget) : '');
+  if (!src) return null;
+  const r = await fetch(src); if (!r.ok) throw new Error('fetch'); return await r.blob();
+}
+$('#fBgBtn').onclick=async()=>{
+  const b=$('#fBgBtn'), label=b.textContent; b.disabled=true; $('#saveBtn').disabled=true;
+  try{
+    const src=await currentImgBlob(); if(!src) return;
+    const png=await removeBg(src, m=>b.textContent=m);
+    bgUndo={ pendingImg, thumb: $('#fThumb img')?.src || '' };
+    pendingImg={ blob:png, preview:URL.createObjectURL(png) }; setThumb(pendingImg.preview, true); toast('已去背，按「儲存」才會存起來');
+  }catch(err){ console.warn(err); toast(err.message==='empty' ? '這張圖找不到主體，換一張試試' : navigator.onLine ? '去背失敗，請再試一次' : '第一次去背需要網路下載模型'); }
+  finally{ b.disabled=false; b.textContent=label; $('#saveBtn').disabled=false; }
+};
+$('#fBgUndo').onclick=()=>{ if(!bgUndo) return; const u=bgUndo; bgUndo=null; pendingImg=u.pendingImg; setThumb(u.thumb); };
+
+// ---------- 購買證明（可多張；編輯單筆和貼上記帳共用） ----------
+let proofList=[], bProofList=[]; // 每項：{path} 已上傳 或 {blob, preview} 待上傳
+function proofUrl(x){ return x.preview || imgUrls.get(x.path) || ''; }
+function renderProofs(sel, list){
+  $(sel).innerHTML = list.map((x,i)=>`<div class="pf">${proofUrl(x)?`<img src="${esc(proofUrl(x))}" alt="購買證明 ${i+1}" data-pfi="${i}">`:''}<button type="button" data-pfdel="${i}" aria-label="移除這張證明">×</button></div>`).join('');
+}
+async function addProofFiles(files, list, sel){
+  for (const f of files){ try{ const r=await shrink(f,1800,.85); list.push({blob:r.blob, preview:URL.createObjectURL(r.blob)}); }catch(e){ toast('有一張圖片讀不出來'); } }
+  renderProofs(sel, list);
+}
+async function uploadProofs(list, onEach){
+  const out=[]; let i=0;
+  for (const x of list){ i++; if (x.path) out.push(x.path); else { onEach && onEach(i, list.length); out.push(await uploadImage(x.blob, 'proof_'+(crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+Math.random().toString(36).slice(2)))); } }
+  return out;
+}
+function proofClicks(sel, getList){
+  $(sel).addEventListener('click', e=>{
+    const list=getList();
+    const d=e.target.closest('[data-pfdel]'); if (d){ const x=list.splice(+d.dataset.pfdel,1)[0]; if (x?.preview) URL.revokeObjectURL(x.preview); renderProofs(sel, list); return; }
+    const im=e.target.closest('[data-pfi]'); if (im){ $('#lbImg').src=im.src; $('#lbImg').alt='購買證明'; $('#lightbox').hidden=false; }
+  });
+}
+proofClicks('#fProofs', ()=>proofList); proofClicks('#bProofs', ()=>bProofList);
+$('#fProofIn').addEventListener('change', async e=>{ if (!hasProof){ toast('請先在 Supabase 執行 migrate-004-proof.sql'); e.target.value=''; return; } await addProofFiles([...e.target.files], proofList, '#fProofs'); e.target.value=''; });
+$('#bProofIn').addEventListener('change', async e=>{ if (!hasProof){ toast('請先在 Supabase 執行 migrate-004-proof.sql'); e.target.value=''; return; } await addProofFiles([...e.target.files], bProofList, '#bProofs'); e.target.value=''; });
 
 function curFst(){ return (document.querySelector('input[name=fst]:checked')||{}).value || '已到貨'; }
 function updSplitUi(){ const sp = curFst()==='待分帳';
@@ -1044,6 +1151,7 @@ let splitSource=null;
 $('#splitBtn').onclick=()=>{
   const it=editing; if(!it) return; closeEdit(); splitSource=it;
   const tw=Math.round(n(it.qty)*n(it.twd)), cn=Math.round(n(it.qty)*n(it.cny)*100)/100;
+  bProofList=(it.proofs||[]).map(path=>({path})); renderProofs('#bProofs', bProofList);
   $('#bulkWork').value=workOf(it); bulkWorkTouched=true; $('#bulkChannel').value=it.channel||''; $('#bulkStatus').value='已到貨';
   $('#bulkText').value=`${cn?cn+'r ':''}NT${tw}\n${it.series && it.series!=='待分帳' ? it.series+'\n' : ''}`;
   $('#splitBanner').hidden=false; $('#splitBanner').textContent=`正在分帳：${workOf(it)}｜${it.series||''} 整單 ${fmtT(tw)}。在下面寫上每一件的明細，記帳後會取代原本這筆待分帳；沒有另外加圖的品項會沿用原本的圖片。`;
@@ -1063,9 +1171,10 @@ $('#editForm').addEventListener('submit', async e=>{
     $('#saveBtn').disabled=true;
     try{
       if (pendingImg?.blob) it.image_path = await uploadImage(pendingImg.blob);
-      await saveItem(it); closeEdit(); toast(`已合併，共 ${c.tq} 件，均價 ${fmtT(c.twd)}`);
+      if (hasProof) it.proofs = await uploadProofs(proofList, (i,t)=>$('#saveBtn').textContent=`上傳證明 ${i}/${t}…`);
+      await saveItem(it); removeOrphanProofs((m.proofs||[]).filter(p=>!it.proofs?.includes(p))); closeEdit(); toast(`已合併，共 ${c.tq} 件，均價 ${fmtT(c.twd)}`);
     }catch(err){ console.warn(err); toast(navigator.onLine?'儲存失敗，請再試一次':'目前離線，連上網路後再儲存'); }
-    finally{ $('#saveBtn').disabled=false; }
+    finally{ $('#saveBtn').disabled=false; $('#saveBtn').textContent='儲存'; }
     return;
   }
   const it = editing ? {...editing} : {created: Date.now()};
@@ -1079,11 +1188,14 @@ $('#editForm').addEventListener('submit', async e=>{
   try{
     if (pendingImg==='clear'){ it.image_path=null; }
     else if (pendingImg?.blob){ it.image_path = await uploadImage(pendingImg.blob); }
+    const oldProofs = editing?.proofs || [];
+    if (hasProof) it.proofs = await uploadProofs(proofList, (i,t)=>$('#saveBtn').textContent=`上傳證明 ${i}/${t}…`);
     await saveItem(it);
+    removeOrphanProofs(oldProofs.filter(p=>!(it.proofs||[]).includes(p)));
     if (oldPath && oldPath!==it.image_path && !items.some(x=>x.image_path===oldPath)) sb.storage.from(BUCKET).remove([oldPath]).catch(()=>{});
     closeEdit(); toast(editing?'已儲存':'已新增');
   }catch(err){ console.warn(err); toast(navigator.onLine?'儲存失敗，請再試一次':'目前離線，連上網路後再儲存'); }
-  finally{ $('#saveBtn').disabled=false; }
+  finally{ $('#saveBtn').disabled=false; $('#saveBtn').textContent='儲存'; }
 });
 $('#addBtn').onclick=()=>openEdit();
 
@@ -1188,7 +1300,7 @@ const FMT_SAMPLE='241.7r NT1211\n家庭教師\n揮旗\n整盒 徽章 25.9r\n整�
 $('#fmtFill').onclick=()=>{ const t=$('#bulkText'); if (t.value.trim() && !t.value.includes(FMT_SAMPLE)) t.value = FMT_SAMPLE+'\n\n'+t.value; else t.value=FMT_SAMPLE; t.dispatchEvent(new Event('input')); t.focus(); };
 $('#toBulk').onclick=()=>{ closeEdit(); $('#bulkBtn').click(); };
 $('#bulkBtn').onclick=()=>{ if(!$('#bulkWork').value) $('#bulkWork').value = workFilter || DEFAULT_WORK; $('#bulkScrim').hidden=false; updBulk(); setTimeout(()=>$('#bulkText').focus(),50); };
-function closeBulk(){ $('#bulkScrim').hidden=true; if (splitSource){ splitSource=null; $('#splitBanner').hidden=true; $('#bulkText').value=''; bulkWorkTouched=false; } }
+function closeBulk(){ $('#bulkScrim').hidden=true; if (splitSource){ splitSource=null; $('#splitBanner').hidden=true; $('#bulkText').value=''; bulkWorkTouched=false; bProofList=[]; renderProofs('#bProofs', bProofList); } }
 $('#bulkCancel').onclick=closeBulk;
 $('#bulkScrim').addEventListener('click',e=>{ if(e.target.id==='bulkScrim') closeBulk(); });
 let bulkWorkTouched=false;
@@ -1222,7 +1334,7 @@ function updBulk(){
       const noteVal = ex.note!==undefined ? ex.note : (x.note||'');
       return h+`<div class="brow" data-k="${esc(k)}">
         <label class="thumb ${ex.preview?'has':''}">${ex.preview?`<img src="${esc(ex.preview)}" alt="">`:'＋圖片'}<input type="file" accept="image/*" hidden data-k="${esc(k)}"></label>
-        <div class="bmain"><b>${esc(x.character)} ${esc(x.type)} <span class="qty">×${x.qty}</span></b><input class="bnote" data-k="${esc(k)}" placeholder="備註" value="${esc(noteVal)}"></div>
+        <div class="bmain"><b>${esc(x.character)} ${esc(x.type)} <span class="qty">×${x.qty}</span>${ex.blob?`<button type="button" class="bbg" data-bgk="${esc(k)}">${ex.orig?'還原':'✂ 去背'}</button>`:''}</b><input class="bnote" data-k="${esc(k)}" placeholder="備註" value="${esc(noteVal)}"></div>
         <span class="price">${x.cny?`<span class="c">${x.cnyEst?'≈':''}${fmtC(x.qty*x.cny)}</span>`:''}<span class="t">${fmtT(x.twdLine)}</span>${x.mode==='nt'?'<small>指定台幣</small>':x.mode==='ratio'?`<small>比例 ${x.ratio}</small>`:''}</span>
       </div>`; }).join('');
 }
@@ -1232,10 +1344,16 @@ function bulkKeys(rows){ const seen={}; return rows.map(x=>{ const b=`${x.series
 $('#bulkTable').addEventListener('change', async e=>{
   const inp=e.target; if (inp.type!=='file') return; const f=inp.files[0]; const k=inp.dataset.k; if(!f) return;
   try{ const r=await shrink(f,1400,.85); const ex=bulkExtras.get(k)||{}; if (ex.preview) URL.revokeObjectURL(ex.preview);
-    ex.blob=r.blob; ex.preview=URL.createObjectURL(r.blob); bulkExtras.set(k,ex);
-    const lab=inp.closest('label'); lab.classList.add('has'); lab.querySelectorAll('img').forEach(x=>x.remove()); lab.childNodes.forEach(nd=>{ if(nd.nodeType===3) nd.remove(); });
-    const im=document.createElement('img'); im.src=ex.preview; im.alt=''; lab.prepend(im);
+    ex.blob=r.blob; ex.orig=null; ex.preview=URL.createObjectURL(r.blob); bulkExtras.set(k,ex); updBulk();
   }catch(err){ toast('這張圖片讀不出來，換一張試試'); }
+});
+$('#bulkTable').addEventListener('click', async e=>{
+  const b=e.target.closest('[data-bgk]'); if(!b) return; e.preventDefault(); const k=b.dataset.bgk; const ex=bulkExtras.get(k); if(!ex?.blob) return;
+  if (ex.orig){ if (ex.preview) URL.revokeObjectURL(ex.preview); ex.blob=ex.orig; ex.orig=null; ex.preview=URL.createObjectURL(ex.blob); updBulk(); return; }
+  b.disabled=true; $('#bulkGo').disabled=true;
+  try{ const png=await removeBg(ex.blob, m=>b.textContent=m); ex.orig=ex.blob; ex.blob=png; if (ex.preview) URL.revokeObjectURL(ex.preview); ex.preview=URL.createObjectURL(png); updBulk(); }
+  catch(err){ console.warn(err); b.disabled=false; b.textContent='✂ 去背'; toast(navigator.onLine?'去背失敗，請再試一次':'第一次去背需要網路下載模型'); }
+  finally{ updBulk(); }
 });
 $('#bulkTable').addEventListener('input', e=>{ const inp=e.target; if(!inp.classList.contains('bnote')) return; const k=inp.dataset.k; const ex=bulkExtras.get(k)||{}; ex.note=inp.value; bulkExtras.set(k,ex); });
 $('#bulkText').addEventListener('input',updBulk);
@@ -1245,15 +1363,17 @@ $('#bulkForm').addEventListener('submit',async e=>{
   const bw = $('#bulkWork').value.trim() || DEFAULT_WORK, bs = $('#bulkStatus').value || '已到貨', bc = $('#bulkChannel').value.trim();
   const orderNote = p.twdTotal!=null ? `整單 ${p.cnyTotal!=null?p.cnyTotal+'r／':''}NT$${p.twdTotal}` : '';
   const keys=bulkKeys(r); let done=0;
-  try{ for (let i=0;i<r.length;i++){ const {twdLine, mode, ratio, fixedTwd, cnyEst, ...row}=r[i]; const ex=bulkExtras.get(keys[i])||{};
+  try{ const proofs = hasProof ? await uploadProofs(bProofList, (i,t)=>$('#bulkGo').textContent=`上傳證明 ${i}/${t}…`) : [];
+    bProofList = proofs.map(path=>({path}));
+    for (let i=0;i<r.length;i++){ const {twdLine, mode, ratio, fixedTwd, cnyEst, ...row}=r[i]; const ex=bulkExtras.get(keys[i])||{};
       const rowNote = (ex.note!==undefined ? ex.note : row.note||'').trim();
       let image_path = splitSource?.image_path || null; if (ex.blob){ $('#bulkGo').textContent=`上傳圖片 ${i+1}/${r.length}…`; image_path = await uploadImage(ex.blob); }
-      await saveItem({...row, work: bw, status: bs, channel: bc, image_path, note: [rowNote, orderNote].filter(Boolean).join('｜'), created: base+i}); done++; }
+      await saveItem({...row, work: bw, status: bs, channel: bc, image_path, proofs, note: [rowNote, orderNote].filter(Boolean).join('｜'), created: base+i}); done++; }
     if (splitSource){ const src=splitSource; splitSource=null; $('#splitBanner').hidden=true;
       const { error } = await sb.from('items').delete().eq('id', src.id);
       if (!error){ items = items.filter(x=>x.id!==src.id); lsSave(); render(); }
       else toast('明細已記帳，但原本的待分帳沒有刪掉，請手動刪除'); }
-    bulkExtras.forEach(ex=>{ if (ex.preview) URL.revokeObjectURL(ex.preview); }); bulkExtras.clear();
+    bulkExtras.forEach(ex=>{ if (ex.preview) URL.revokeObjectURL(ex.preview); }); bulkExtras.clear(); bProofList=[]; renderProofs('#bProofs', bProofList);
     $('#bulkText').value=''; bulkWorkTouched=false; $('#bulkScrim').hidden=true; toast(`已記帳 ${r.length} 筆`);
   }catch(err){ console.warn(err); toast(done ? `已記帳 ${done} 筆，第 ${done+1} 筆起失敗，請檢查後再試` : '記帳失敗，請檢查網路後再試'); }
   finally{ $('#bulkGo').disabled=false; $('#bulkGo').textContent='記帳'; }
